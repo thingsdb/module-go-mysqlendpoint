@@ -15,6 +15,7 @@ const SchemaVersion = 1
 const InfoProcedure = "get_info"
 const SchemaProcedure = "get_schema"
 const SanityCheckProcedure = "sanity_check"
+const EncryptPasswords = "encrypt_passwords"
 
 type ForeignKey struct {
 	Table  string `json:"table"`
@@ -227,6 +228,82 @@ func setupCollection(schemaScope string) error {
 	return err
 }
 
+func toSchemaV2(schemaScope string) error {
+	_, err := conn.QueryRaw(schemaScope, strings.ReplaceAll(`
+		commit("Rename Schema->MySQLSchema and allow bytes for encypted user passwords (needs mysql_encryption_key to be configured)."));
+
+		// Rename Schema -> MySQLSchema
+		rename_type('Schema', 'MySQLSchema');
+		mod_procedure('sanity_check', |schema_version| {
+			assert(
+				type(root()) == 'MySQLSchema',
+				$Invalid collection root: expected type "Schema", but got "{type(root())}"$
+			);
+			assert(
+				.get('schema_version') == schema_version,
+				$Unsupported schema_version: expected {schema_version}, but found {.get('schema_version')}$
+			);
+			nil;
+		});
+
+		// Allow password as bytes.
+		//
+		// set_module_conf('mysqlendpoint', {
+		//  	mysql_encryption_key: 'my-secret-key'
+		// });
+		mod_type('User', 'mod', 'password', 'raw');
+		mod_procedure('get_schema', |enc_key| .wrap(&{
+			schema_version: 'pint',
+			version: 'pint',
+			database: 'str',
+			users: [{
+				username: 'str',
+				password: |this| is_bytes(this.password) ? str(this.password.decrypt(enc_key)) : this.password,
+				scope: 'str?',
+			}],
+			tables: [{
+				name: 'str',
+				scope: 'str?',
+				columns: [{
+					name: 'str',
+					type: 'any',
+					primary: 'bool?',
+					nullable: 'bool?',
+					unsigned: 'bool?',
+					comment: 'str?',
+				}],
+				select: {
+					all: 'str',
+					filter: 'str?',
+					count: 'str?',
+				},
+				comment: 'str?',
+			}]
+		}));
+
+		// Encrypt all passwords, as most of the time no passwords need to be
+		// encrypted, we use a future to enforce a 'change' only when needed.
+		new_procedure('encrypt_passwords' |enc_key| {
+			users = .users.filter(|u| is_str(u.password));
+			if (users && enc_key) {
+				future(|enc_key| {
+					.users.filter(|u| is_str(u.password)).each(|u| {
+						u.password = bytes(u.password).encrypt(enc_key);
+					});
+				});
+			};
+		});
+
+		// Update Schema Version
+		mod_type('MySQLSchema', 'nro', 'schema_version', || {
+			.schema_version = 2;
+		});
+
+		'DONE';
+	`, "$", "`"), nil)
+	return err
+}
+
 func ensureCollection(schemaScope string) error {
 	if conn == nil {
 		return fmt.Errorf("no thingsdb connection")
@@ -239,7 +316,8 @@ func ensureCollection(schemaScope string) error {
 	}
 
 	vars := map[string]any{
-		"name": collectionName,
+		"name":  collectionName,
+		"scope": schemaScope,
 	}
 
 	var hasCollection bool
@@ -261,7 +339,28 @@ func ensureCollection(schemaScope string) error {
 		if err != nil {
 			return err
 		}
-		return setupCollection(schemaScope)
+		if err := setupCollection(schemaScope); err != nil {
+			return err
+		}
+	}
+
+	var currentSchemaVersion int64
+	err = conn.QueryInto(schemaScope, ".schema_version;", nil, &currentSchemaVersion)
+	if err != nil {
+		return err
+	}
+
+	if currentSchemaVersion == 1 {
+		_, err := conn.QueryRaw("/t", `
+			try(commit("Enable history for MySQL Scema scope"));
+			set_history(scope, true);
+		`, vars)
+		if err != nil {
+			return err
+		}
+		if err := toSchemaV2(schemaScope); err != nil {
+			return err
+		}
 	}
 
 	_, err = conn.RunRaw(schemaScope, SanityCheckProcedure, []any{SchemaVersion})

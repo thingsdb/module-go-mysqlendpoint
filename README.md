@@ -24,7 +24,7 @@ Property            | Type            | Description
 `schema_scope`      | str (optional)  | Collection scope for storing the schema. Defaults to `//schema`.
 `mysql_bind_address`| str (optional)  | Bind address for the MySQL server endpoint. Defaults to `0.0.0.0`.
 `mysql_listen_port` | str (optional)  | Listen port for the MySQL server endpoint. Defaults to `3306`.
-
+`encryption_key`    | str (optional)  | If set, plaintext (string) `User` passwords in the schema are automatically encrypted on startup and schema reload.
 
 Example configuration:
 

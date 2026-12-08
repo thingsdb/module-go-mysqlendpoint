@@ -79,6 +79,7 @@ type config struct {
 	SchemaScope      *string `msgpack:"schema_scope"`
 	MysqlBindAddress *string `msgpack:"mysql_bind_address"`
 	MysqlListenPort  *uint16 `msgpack:"mysql_listen_port"`
+	EncryptionKey    *string `msgpack:"encryption_key"`
 }
 
 type request struct {
@@ -91,7 +92,7 @@ func ptr[T any](v T) *T {
 
 func ensureConfig() error {
 	if cfg.ThingsdbToken == nil {
-		return fmt.Errorf("missing thingsdb_token")
+		return fmt.Errorf("missing `thingsdb_token`")
 	}
 
 	if cfg.ThingsdbPort == nil {
@@ -282,7 +283,7 @@ func handler(buf *timod.Buffer, quit chan bool) {
 				if err == nil {
 					handleConf()
 				} else {
-					timod.WriteConfErr(errors.New("Error: Missing or invalid configuration"))
+					timod.WriteConfErr(errors.New("missing or invalid configuration"))
 				}
 
 			case timod.ProtoModuleReq:
