@@ -83,7 +83,8 @@ type config struct {
 }
 
 type request struct {
-	Method *string `msgpack:"method"`
+	Method        *string `msgpack:"method"`
+	EncryptionKey *string `msgpack:"encryption_key"`
 }
 
 func ptr[T any](v T) *T {
@@ -253,7 +254,12 @@ func onModuleReq(pkg *timod.Pkg) {
 
 	if *req.Method == "info" {
 		vars := map[string]any{
-			"cfg": &cfg,
+			"cfg": map[string]any{
+				"mysql_bind_address": *cfg.MysqlBindAddress,
+				"mysql_listen_port":  *cfg.MysqlListenPort,
+				"schema_scope":       *cfg.SchemaScope,
+			},
+			"enc_key": req.EncryptionKey,
 		}
 		res, err := conn.RunRaw(*cfg.SchemaScope, InfoProcedure, vars)
 		onResponse(pkg, res, err)

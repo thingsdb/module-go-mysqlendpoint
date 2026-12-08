@@ -10,7 +10,7 @@ import (
 	"github.com/vmihailenco/msgpack/v5"
 )
 
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 const InfoProcedure = "get_info"
 const SchemaProcedure = "get_schema"
@@ -230,14 +230,14 @@ func setupCollection(schemaScope string) error {
 
 func toSchemaV2(schemaScope string) error {
 	_, err := conn.QueryRaw(schemaScope, strings.ReplaceAll(`
-		commit("Rename Schema->MySQLSchema and allow bytes for encypted user passwords (needs mysql_encryption_key to be configured)."));
+		commit("Rename Schema->MySQLSchema and allow bytes for encypted user passwords (requires 'encryption_key' to be configured).");
 
 		// Rename Schema -> MySQLSchema
 		rename_type('Schema', 'MySQLSchema');
 		mod_procedure('sanity_check', |schema_version| {
 			assert(
 				type(root()) == 'MySQLSchema',
-				$Invalid collection root: expected type "Schema", but got "{type(root())}"$
+				$Invalid collection root: expected type "MySQLSchema", but got "{type(root())}"$
 			);
 			assert(
 				.get('schema_version') == schema_version,
@@ -249,7 +249,7 @@ func toSchemaV2(schemaScope string) error {
 		// Allow password as bytes.
 		//
 		// set_module_conf('mysqlendpoint', {
-		//  	mysql_encryption_key: 'my-secret-key'
+		//  	encryption_key: 'my-secret-key'
 		// });
 		mod_type('User', 'mod', 'password', 'raw');
 		mod_procedure('get_schema', |enc_key| .wrap(&{
@@ -283,7 +283,7 @@ func toSchemaV2(schemaScope string) error {
 
 		// Encrypt all passwords, as most of the time no passwords need to be
 		// encrypted, we use a future to enforce a 'change' only when needed.
-		new_procedure('encrypt_passwords' |enc_key| {
+		new_procedure('encrypt_passwords', |enc_key| {
 			users = .users.filter(|u| is_str(u.password));
 			if (users && enc_key) {
 				future(|enc_key| {
@@ -293,6 +293,9 @@ func toSchemaV2(schemaScope string) error {
 				});
 			};
 		});
+
+		// Update get_info
+		mod_procedure('get_info', |cfg, enc_key| Info{config: cfg, schema: get_schema(enc_key)}.wrap());
 
 		// Update Schema Version
 		mod_type('MySQLSchema', 'nro', 'schema_version', || {

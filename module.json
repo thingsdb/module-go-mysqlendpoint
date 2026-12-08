@@ -1,7 +1,7 @@
 {
     "schema": 3,
     "doc": "https://github.com/thingsdb/module-go-mysqlendpoint#readme",
-    "version": "3.0.0",
+    "version": "3.0.1",
     "main": {
         "linux/amd64": "bin/mysqlendpoint_linux_amd64.bin",
         "linux/arm64": "bin/mysqlendpoint_linux_arm64.bin",
@@ -12,12 +12,20 @@
         "deep": 0
     },
     "exposes": {
-        "_call": {
-            "doc": "Invoke a module method; pass either 'info' or 'reload' as the argument.",
-            "argmap": ["method"]
+        "info": {
+            "doc": "Return current schema and module status information.\n\nArguments:\n\tNone'",
+            "argmap": ["encryption_key"],
+            "defaults": {
+                "method": "info"
+            }
         },
-        "info": "|this| {'Return current schema and module status information.\n\nArguments:\n\tNone'; this._call('info');}",
-        "reload": "|this| {'Reload the schema collection across all nodes.\n\nArguments:\n\tNone'; this._call('reload');}"
+        "reload": {
+            "doc": "Reload the schema collection across all nodes.\n\nArguments:\n\tNone",
+            "argmap": [],
+            "defaults": {
+                "method": "reload"
+            }
+        }
     },
     "conf_hint": {
         "thingsdb_token": {
