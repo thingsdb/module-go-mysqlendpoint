@@ -1,7 +1,7 @@
 {
     "schema": 3,
     "doc": "https://github.com/thingsdb/module-go-mysqlendpoint#readme",
-    "version": "3.0.2",
+    "version": "3.1.0",
     "main": {
         "linux/amd64": "bin/mysqlendpoint_linux_amd64.bin",
         "linux/arm64": "bin/mysqlendpoint_linux_arm64.bin",
@@ -13,7 +13,7 @@
     },
     "exposes": {
         "info": {
-            "doc": "Return current schema and module status information.\n\nArguments:\n\tNone'",
+            "doc": "Returns the current schema and module status information.\n\nArguments:\n\tencryption_key: Optional encryption key used to decrypt stored user passwords.",
             "argmap": ["encryption_key"],
             "defaults": {
                 "method": "info"
