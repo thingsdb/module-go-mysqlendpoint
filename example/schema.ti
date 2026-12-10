@@ -6,24 +6,28 @@ articles = Table{
     Column{
       name: 'id',
       nullable: false,
+      writable: true,
       primary: true,
       type: ColumnType{TINYTEXT},
     },
     Column{
       name: 'name',
       nullable: false,
+      writable: true,
       primary: false,
       type: ColumnType{TEXT},
     },
     Column{
       name: 'description',
       nullable: true,
+      writable: true,
       primary: false,
       type: ColumnType{TEXT},
     },
     Column{
       name: 'supplier',
       nullable: false,
+      writable: true,
       primary: false,
       type: ColumnType{TINYTEXT},
       foreign_key: ForeignKey{
@@ -34,6 +38,7 @@ articles = Table{
     Column{
       name: 'price',
       nullable: false,
+      writable: true,
       primary: false,
       type: ColumnType{FLOAT32},
     },
@@ -45,25 +50,33 @@ articles = Table{
     all: '.articles.map_wrap();',
     count: '.articles.len();',
     filter: '.articles.filter(closure(filter)).map_wrap();'
-  }
+  },
+  mutate: Mutate{
+    update: '.articles.filter(closure(filter)).each(|item| item.assign(values));',
+    insert: '.articles.push(Article(values));',
+    delete: '.articles.remove(closure(filter));',
+  },
 };
 suppliers = Table{
   columns: [
     Column{
       name: 'id',
       nullable: false,
+      writable: false,
       primary: true,
       type: ColumnType{TINYTEXT},
     },
     Column{
       name: 'name',
       nullable: false,
+      writable: false,
       primary: false,
       type: ColumnType{TEXT},
     },
     Column{
       name: 'location',
       nullable: true,
+      writable: true,
       primary: false,
       type: ColumnType{TEXT},
     },
@@ -75,7 +88,10 @@ suppliers = Table{
     all: '.suppliers.map_wrap();',
     count: '.suppliers.len();',
     filter: '.suppliers.filter(closure(filter)).map_wrap();'
-  }
+  },
+  mutate: Mutate{
+    update: '.suppliers.filter(closure(filter)).each(|item| item.assign(values));'
+  },
 };
 
 .database = 'example';
@@ -84,5 +100,10 @@ suppliers = Table{
 .users.add(User{
     username: 'iris',
     password: 'siri',
+    write: true,
 });
-
+.users.add(User{
+    username: 'nissa',
+    password: 'pass',
+    write: false,
+});

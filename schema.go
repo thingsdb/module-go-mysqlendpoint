@@ -10,7 +10,7 @@ import (
 	"github.com/vmihailenco/msgpack/v5"
 )
 
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 const InfoProcedure = "get_info"
 const SchemaProcedure = "get_schema"
@@ -34,6 +34,7 @@ type User struct {
 	Username string `msgpack:"username"`
 	Password string `msgpack:"password"`
 	Scope    string `msgpack:"scope"`
+	Write    bool   `msgpack:"write"`
 }
 
 type Column struct {
@@ -41,6 +42,7 @@ type Column struct {
 	Type       string      `msgpack:"type"`
 	Primary    bool        `msgpack:"primary"`
 	Nullable   bool        `msgpack:"nullable"`
+	Writable   bool        `msgpack:"writable"`
 	Comment    string      `msgpack:"comment"`
 	ForeignKey *ForeignKey `msgpack:"foreign_key"`
 }
@@ -51,11 +53,18 @@ type Select struct {
 	Count  string `msgpack:"count"`
 }
 
+type Mutate struct {
+	Update string `msgpack:"update"`
+	Insert string `msgpack:"insert"`
+	Delete string `msgpack:"delete"`
+}
+
 type Table struct {
 	Name    string   `msgpack:"name"`
 	Scope   string   `msgpack:"scope"`
 	Columns []Column `msgpack:"columns"`
 	Select  Select   `msgpack:"select"`
+	Mutate  Mutate   `msgpack:"mutate"`
 	Comment string   `msgpack:"comment"`
 }
 
@@ -317,6 +326,80 @@ func toSchemaV2(schemaScope string) error {
 	return err
 }
 
+func toSchemaV3(schemaScope string) error {
+	_, err := conn.QueryRaw(schemaScope, strings.ReplaceAll(`
+		commit("Allow SQL mutations.");
+
+		// Create hidden Mutate type for optional table write queries
+		new_type('Mutate', HID);
+		set_type('Mutate', {
+			update: 'str?',
+			insert: 'str?',
+			delete: 'str?',
+		});
+
+		// Add mutation config to Table (defaults to Mutate{} with all nil fields),
+		// per-column writability to Column (defaults to false),
+		// and global write permission to User (defaults to false).
+		mod_type('Table', 'add', 'mutate', 'Mutate');
+		mod_type('Column', 'add', 'writable', 'bool');
+		mod_type('User', 'add', 'write', 'bool');
+
+		// Update get_schema to expose the new fields
+		mod_procedure('get_schema', |enc_key| {
+			'Return the wrapped schema definition, decrypting User passwords if stored as bytes.';
+			.wrap(&{
+				schema_version: 'pint',
+				version: 'pint',
+				database: 'str',
+				users: [{
+					username: 'str',
+					password: |this| is_bytes(this.password)
+						? str(this.password.decrypt(enc_key))
+						: this.password,
+					scope: 'str?',
+					write: 'bool',
+				}],
+				tables: [{
+					name: 'str',
+					scope: 'str?',
+					columns: [{
+						name: 'str',
+						type: 'any',
+						primary: 'bool',
+						nullable: 'bool',
+						writable: 'bool',
+						foreign_key: {
+							table: 'str',
+							column: 'str',
+						},
+						comment: 'str?',
+					}],
+					select: {
+						all: 'str',
+						filter: 'str?',
+						count: 'str?',
+					},
+					mutate: {
+						update: 'str?',
+						insert: 'str?',
+						delete: 'str?',
+					},
+					comment: 'str?',
+				}],
+			});
+		});
+
+		// Bump schema_version from 2 to 3
+		mod_type('MySQLSchema', 'nro', 'schema_version', || {
+			.schema_version = 3;
+		});
+
+		'DONE';
+	`, "$", "`"), nil)
+	return err
+}
+
 func ensureCollection(schemaScope string) error {
 	if conn == nil {
 		return fmt.Errorf("no thingsdb connection")
@@ -372,6 +455,13 @@ func ensureCollection(schemaScope string) error {
 			return err
 		}
 		if err := toSchemaV2(schemaScope); err != nil {
+			return err
+		}
+		currentSchemaVersion = 2
+	}
+
+	if currentSchemaVersion == 2 {
+		if err := toSchemaV3(schemaScope); err != nil {
 			return err
 		}
 	}

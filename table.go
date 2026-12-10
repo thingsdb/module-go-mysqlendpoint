@@ -30,6 +30,13 @@ type LiveTable struct {
 	filterVars  map[string]any
 	countMu     *sync.Mutex
 	countCache  map[string]cachedCount
+
+	// Updater
+	queryUpdate  string
+	queryInsert  string
+	queryDelete  string
+	writableCols map[string]bool
+	pkIndices    []int
 }
 
 var _ sql.Table = (*LiveTable)(nil)
@@ -155,17 +162,25 @@ func rangeCutKey(cut sql.MySQLRangeCut) (any, bool) {
 
 // IndexedAccess translates go-mysql-server index range lookups into a ThingsDB
 // `|item| ...` filter closure and bound query variables.
+// Always returns a non-nil sql.IndexedTable; unsupported ranges fall back to a
+// full scan (filterVars == nil) so go-mysql-server evaluates the filter in Go.
 func (t *LiveTable) IndexedAccess(ctx *sql.Context, lookup sql.IndexLookup) sql.IndexedTable {
+	fallback := func() sql.IndexedTable {
+		clone := *t
+		clone.filterVars = nil
+		return &clone
+	}
+
 	if t.queryFilter == "" || lookup.Index == nil || lookup.Ranges.Len() == 0 {
-		return nil
+		return fallback()
 	}
 
 	exprs := lookup.Index.Expressions()
 	if len(exprs) != 1 {
-		return nil
+		return fallback()
 	}
 
-	// Strip "table." prefix from "articles.id" -> "id"
+	// Strip "table." prefix
 	colName := exprs[0]
 	if dot := strings.LastIndexByte(colName, '.'); dot >= 0 {
 		colName = colName[dot+1:]
@@ -184,13 +199,13 @@ func (t *LiveTable) IndexedAccess(ctx *sql.Context, lookup sql.IndexLookup) sql.
 	for _, rng := range lookup.Ranges.ToRanges() {
 		myRng, ok := rng.(sql.MySQLRange)
 		if !ok || len(myRng) != 1 {
-			return nil
+			return fallback()
 		}
 		colRange := myRng[0]
 
 		switch colRange.Type() {
 		case sql.RangeType_All:
-			return nil
+			return fallback()
 
 		case sql.RangeType_Empty:
 			orParts = append(orParts, "false")
@@ -202,7 +217,7 @@ func (t *LiveTable) IndexedAccess(ctx *sql.Context, lookup sql.IndexLookup) sql.
 			key, ok := rangeCutKey(colRange.LowerBound)
 			if !ok || key == nil {
 				// key == nil corresponds to IS NOT NULL (Above{Key: nil}); let Go evaluate it
-				return nil
+				return fallback()
 			}
 			v := addVar(key)
 			orParts = append(orParts, fmt.Sprintf("item.%s > %s", colName, v))
@@ -210,7 +225,7 @@ func (t *LiveTable) IndexedAccess(ctx *sql.Context, lookup sql.IndexLookup) sql.
 		case sql.RangeType_GreaterOrEqual:
 			key, ok := rangeCutKey(colRange.LowerBound)
 			if !ok || key == nil {
-				return nil
+				return fallback()
 			}
 			v := addVar(key)
 			orParts = append(orParts, fmt.Sprintf("item.%s >= %s", colName, v))
@@ -218,7 +233,7 @@ func (t *LiveTable) IndexedAccess(ctx *sql.Context, lookup sql.IndexLookup) sql.
 		case sql.RangeType_LessThanOrNull:
 			key, ok := rangeCutKey(colRange.UpperBound)
 			if !ok || key == nil {
-				return nil
+				return fallback()
 			}
 			v := addVar(key)
 			orParts = append(orParts, fmt.Sprintf("(item.%s == nil || item.%s < %s)", colName, colName, v))
@@ -226,7 +241,7 @@ func (t *LiveTable) IndexedAccess(ctx *sql.Context, lookup sql.IndexLookup) sql.
 		case sql.RangeType_LessOrEqualOrNull:
 			key, ok := rangeCutKey(colRange.UpperBound)
 			if !ok || key == nil {
-				return nil
+				return fallback()
 			}
 			v := addVar(key)
 			orParts = append(orParts, fmt.Sprintf("(item.%s == nil || item.%s <= %s)", colName, colName, v))
@@ -235,9 +250,9 @@ func (t *LiveTable) IndexedAccess(ctx *sql.Context, lookup sql.IndexLookup) sql.
 			lowKey, okL := rangeCutKey(colRange.LowerBound)
 			highKey, okH := rangeCutKey(colRange.UpperBound)
 			if !okL || !okH || lowKey == nil || highKey == nil {
-				return nil
+				return fallback()
 			}
-			// Point lookup (e.g. id = 'a001') is represented as ClosedClosed with identical keys
+			// Point lookup (e.g. id = 'art1') is represented as ClosedClosed with identical keys
 			if colRange.Type() == sql.RangeType_ClosedClosed && lowKey == highKey {
 				v := addVar(lowKey)
 				orParts = append(orParts, fmt.Sprintf("item.%s == %s", colName, v))
@@ -257,12 +272,12 @@ func (t *LiveTable) IndexedAccess(ctx *sql.Context, lookup sql.IndexLookup) sql.
 			orParts = append(orParts, fmt.Sprintf("(item.%s %s %s && item.%s %s %s)", colName, lowOp, vLow, colName, highOp, vHigh))
 
 		default:
-			return nil
+			return fallback()
 		}
 	}
 
 	if len(orParts) == 0 {
-		return nil
+		return fallback()
 	}
 
 	vars["filter"] = "|item| " + strings.Join(orParts, " || ")
@@ -325,7 +340,10 @@ func NewLiveTable(dbName string, tblDef Table, conn *thingsdb.Conn) (*LiveTable,
 	sqlCols := make(sql.Schema, 0, len(tblDef.Columns))
 	var fks []sql.ForeignKeyConstraint
 
-	for _, col := range tblDef.Columns {
+	writableCols := make(map[string]bool, len(tblDef.Columns))
+	var pkIndices []int
+
+	for i, col := range tblDef.Columns {
 		sqlType, err := mapColumnType(col.Type)
 		if err != nil {
 			return nil, fmt.Errorf("table '%s' column '%s': %w", tblDef.Name, col.Name, err)
@@ -354,6 +372,17 @@ func NewLiveTable(dbName string, tblDef Table, conn *thingsdb.Conn) (*LiveTable,
 				OnDelete:       sql.ForeignKeyReferentialAction_NoAction,
 			})
 		}
+
+		if col.Writable {
+			writableCols[col.Name] = true
+		}
+		if col.Primary {
+			pkIndices = append(pkIndices, i)
+		}
+	}
+
+	if (tblDef.Mutate.Update != "" || tblDef.Mutate.Delete != "") && len(pkIndices) == 0 {
+		return nil, fmt.Errorf("table '%s' defines mutate.update or mutate.delete without a primary key column", tblDef.Name)
 	}
 
 	return &LiveTable{
@@ -368,6 +397,12 @@ func NewLiveTable(dbName string, tblDef Table, conn *thingsdb.Conn) (*LiveTable,
 		fks:         fks,
 		countMu:     &sync.Mutex{},
 		countCache:  make(map[string]cachedCount),
+
+		queryUpdate:  tblDef.Mutate.Update,
+		queryInsert:  tblDef.Mutate.Insert,
+		queryDelete:  tblDef.Mutate.Delete,
+		writableCols: writableCols,
+		pkIndices:    pkIndices,
 	}, nil
 }
 
@@ -403,6 +438,18 @@ func (i *virtualColumnIndex) ColumnExpressionTypes() []sql.ColumnExpressionType 
 }
 
 func (i *virtualColumnIndex) CanSupport(ctx *sql.Context, r ...sql.Range) bool {
+	if len(r) == 0 {
+		return false
+	}
+	for _, rng := range r {
+		myRng, ok := rng.(sql.MySQLRange)
+		if !ok || len(myRng) != 1 {
+			return false
+		}
+		if myRng[0].Type() == sql.RangeType_All {
+			return false
+		}
+	}
 	return true
 }
 
@@ -463,8 +510,8 @@ func (t *LiveTable) resolveQueryContext(ctx *sql.Context) (string, map[string]an
 	user := ctx.Client().User
 
 	scope := ""
-	if userScope, ok := userScopes.Get(user); ok && userScope != "" {
-		scope = userScope
+	if userConfig, ok := userLookup.Get(user); ok && userConfig.Scope != "" {
+		scope = userConfig.Scope
 	}
 	if t.scope != "" {
 		scope = t.scope
