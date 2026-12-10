@@ -1,8 +1,26 @@
+// ThingsDB module for communication with ThingsDB.
+//
+// For example:
+//
+//		// Create the module (@thingsdb scope)
+//		new_module('thingsdb', 'github.com/thingsdb/module-go-thingsdb');
+//
+//		// Configure the module
+//		set_module_conf('thingsdb', {
+//		    username: 'admin',
+//		    password: 'pass',
+//	     host: 'localhost',
+//	     default_scope: '//stuff',
+//		});
+//
+//		// Use the module
+//		thingsdb.query(".id()").then(|res| {
+//		    res;  // just return the response.
+//		});
 package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -10,7 +28,7 @@ import (
 
 	"github.com/dolthub/go-mysql-server/server"
 	thingsdb "github.com/thingsdb/go-thingsdb"
-	timod "github.com/thingsdb/go-timod/v2"
+	timod "github.com/thingsdb/go-timod"
 	"github.com/vmihailenco/msgpack/v5"
 )
 
@@ -19,6 +37,7 @@ var (
 	room      *thingsdb.Room
 	cfg       config
 	mux       sync.RWMutex
+	NilBytes  = []byte{0xc0}
 	gateway   *GatewayState
 	srv       *server.Server
 	srvCancel context.CancelFunc
@@ -79,12 +98,10 @@ type config struct {
 	SchemaScope      *string `msgpack:"schema_scope"`
 	MysqlBindAddress *string `msgpack:"mysql_bind_address"`
 	MysqlListenPort  *uint16 `msgpack:"mysql_listen_port"`
-	EncryptionKey    *string `msgpack:"encryption_key"`
 }
 
 type request struct {
-	Method        *string `msgpack:"method"`
-	EncryptionKey *string `msgpack:"encryption_key"`
+	Method *string `msgpack:"method"`
 }
 
 func ptr[T any](v T) *T {
@@ -93,7 +110,7 @@ func ptr[T any](v T) *T {
 
 func ensureConfig() error {
 	if cfg.ThingsdbToken == nil {
-		return fmt.Errorf("missing `thingsdb_token`")
+		return fmt.Errorf("missing thingsdb_token")
 	}
 
 	if cfg.ThingsdbPort == nil {
@@ -129,7 +146,7 @@ func onConfError(err error) {
 		room = nil
 	}
 	log.Println(err)
-	timod.WriteConfErr(err)
+	timod.WriteConfErr()
 }
 
 func handleConf() {
@@ -138,7 +155,7 @@ func handleConf() {
 
 	if err := ensureConfig(); err != nil {
 		log.Println(err)
-		timod.WriteConfErr(err)
+		timod.WriteConfErr()
 		return
 	}
 
@@ -254,12 +271,7 @@ func onModuleReq(pkg *timod.Pkg) {
 
 	if *req.Method == "info" {
 		vars := map[string]any{
-			"cfg": map[string]any{
-				"mysql_bind_address": *cfg.MysqlBindAddress,
-				"mysql_listen_port":  *cfg.MysqlListenPort,
-				"schema_scope":       *cfg.SchemaScope,
-			},
-			"enc_key": req.EncryptionKey,
+			"cfg": &cfg,
 		}
 		res, err := conn.RunRaw(*cfg.SchemaScope, InfoProcedure, vars)
 		onResponse(pkg, res, err)
@@ -268,7 +280,7 @@ func onModuleReq(pkg *timod.Pkg) {
 
 	if *req.Method == "reload" {
 		err := room.Emit(ReloadEvent, nil)
-		onResponse(pkg, timod.NilBytes, err)
+		onResponse(pkg, NilBytes, err)
 		return
 	}
 
@@ -289,7 +301,8 @@ func handler(buf *timod.Buffer, quit chan bool) {
 				if err == nil {
 					handleConf()
 				} else {
-					timod.WriteConfErr(errors.New("missing or invalid configuration"))
+					log.Println("Error: Missing or invalid configuration")
+					timod.WriteConfErr()
 				}
 
 			case timod.ProtoModuleReq:

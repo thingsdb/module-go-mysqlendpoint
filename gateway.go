@@ -46,20 +46,12 @@ func newGateway() *GatewayState {
 	}
 }
 
-func (g *GatewayState) Reload(tiConn *thingsdb.Conn, scope string, encKey *string) error {
+func (g *GatewayState) Reload(tiConn *thingsdb.Conn, scope string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	var vars = map[string]any{
-		"enc_key": encKey,
-	}
-
-	if encKey != nil {
-		_, _ = tiConn.RunRaw(scope, EncryptPasswords, vars)
-	}
-
 	var schema Schema
-	err := tiConn.RunInto(scope, SchemaProcedure, vars, &schema)
+	err := tiConn.RunInto(scope, SchemaProcedure, nil, &schema)
 	if err != nil {
 		return fmt.Errorf("failed to read schema: %w", err)
 	}
