@@ -7,7 +7,7 @@ With this module, ThingsDB can expose data as-if it is MySQL.
 ## Installation
 
 > [!NOTE]
-> The latest version of this module requires **ThingsDB v1.14.1** or higher. If you are running an older version of ThingsDB, use module version **`v0.2.1`**.
+> The latest version of this module requires **ThingsDB v1.14.4** or higher. If you are running an older version of ThingsDB, use module version **`v0.2.1`**.
 
 Install the module by running the following command in the `@thingsdb` scope:
 
