@@ -1,6 +1,7 @@
 {
+    "schema": 3,
     "doc": "https://github.com/thingsdb/module-go-mysqlendpoint#readme",
-    "version": "0.2.2",
+    "version": "3.1.0",
     "main": {
         "linux/amd64": "bin/mysqlendpoint_linux_amd64.bin",
         "linux/arm64": "bin/mysqlendpoint_linux_arm64.bin",
@@ -11,11 +12,56 @@
         "deep": 0
     },
     "exposes": {
-        "_call": {
-            "doc": "Use with either 'info' or 'reload' as argument.",
-            "argmap": ["method"]
+        "info": {
+            "doc": "Returns the current schema and module status information.\n\nArguments:\n\tencryption_key: Optional encryption key used to decrypt stored user passwords.",
+            "argmap": ["encryption_key"],
+            "defaults": {
+                "method": "info"
+            }
         },
-        "info": "|this| this._call('info')",
-        "reload": "|this| this._call('reload')"
+        "reload": {
+            "doc": "Reload the schema collection across all nodes.\n\nArguments:\n\tNone",
+            "argmap": [],
+            "defaults": {
+                "method": "reload"
+            }
+        }
+    },
+    "conf_hint": {
+        "thingsdb_token": {
+            "doc": "Authentication token used to connect to ThingsDB.",
+            "type": "str",
+            "hidden": true
+        },
+        "thingsdb_port": {
+            "doc": "Client port used to connect to ThingsDB.",
+            "type": "int?",
+            "default": 9200
+        },
+        "thingsdb_timeout": {
+            "doc": "Timeout in seconds for ThingsDB queries.",
+            "type": "int?",
+            "default": 10
+        },
+        "schema_scope": {
+            "doc": "ThingsDB collection scope containing the MySQL schema.",
+            "type": "str?",
+            "default": "//schema"
+        },
+        "mysql_bind_address": {
+            "doc": "Network interface address the MySQL endpoint binds to.",
+            "type": "str?",
+            "default": "0.0.0.0"
+        },
+        "mysql_listen_port": {
+            "doc": "TCP port the MySQL endpoint listens on.",
+            "type": "int?",
+            "default": 3306
+        },
+        "encryption_key": {
+            "doc": "Secret key used to automatically encrypt plaintext User passwords in the schema on startup and reload (leave null to keep passwords unencrypted). Warning: if this key is later changed or unset, existing User passwords must be manually set again—either to be re-encrypted with the new key, or set to new plaintext passwords if encryption is disabled.",
+            "type": "str?",
+            "hidden": true
+        }
     }
 }

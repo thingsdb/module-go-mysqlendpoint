@@ -46,12 +46,20 @@ func newGateway() *GatewayState {
 	}
 }
 
-func (g *GatewayState) Reload(tiConn *thingsdb.Conn, scope string) error {
+func (g *GatewayState) Reload(tiConn *thingsdb.Conn, scope string, encKey *string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
+	var vars = map[string]any{
+		"enc_key": encKey,
+	}
+
+	if encKey != nil {
+		_, _ = tiConn.RunRaw(scope, EncryptPasswords, vars)
+	}
+
 	var schema Schema
-	err := tiConn.RunInto(scope, SchemaProcedure, nil, &schema)
+	err := tiConn.RunInto(scope, SchemaProcedure, vars, &schema)
 	if err != nil {
 		return fmt.Errorf("failed to read schema: %w", err)
 	}
@@ -107,21 +115,24 @@ func (g *GatewayState) syncUsers(s *Schema) {
 		Address: "localhost",
 	})
 
-	nextScopes := make(map[string]string, len(s.Users))
+	dbName := escapeSQL(s.Database)
+	nextUsers := make(map[string]UserConfig, len(s.Users))
 
 	for _, u := range s.Users {
+		nextUsers[u.Username] = UserConfig{
+			Scope: u.Scope,
+			Write: u.Write,
+		}
+
 		user := escapeSQL(u.Username)
 		pass := escapeSQL(u.Password)
-		if u.Scope != "" {
-			nextScopes[user] = u.Scope
-		}
 
 		createQuery := fmt.Sprintf(
 			"CREATE USER IF NOT EXISTS '%s'@'%%' IDENTIFIED WITH mysql_native_password BY '%s';",
 			user, pass,
 		)
 		if _, _, _, err := g.engine.Query(ctx, createQuery); err != nil {
-			log.Printf("error ensuring user %s: %v", user, err)
+			log.Printf("error ensuring user %s: %v", u.Username, err)
 		}
 
 		alterQuery := fmt.Sprintf(
@@ -129,19 +140,37 @@ func (g *GatewayState) syncUsers(s *Schema) {
 			user, pass,
 		)
 		if _, _, _, err := g.engine.Query(ctx, alterQuery); err != nil {
-			log.Printf("error updating credentials for user %s: %v", user, err)
+			log.Printf("error updating credentials for user %s: %v", u.Username, err)
 		}
 
-		grantQuery := fmt.Sprintf(
+		grantSelect := fmt.Sprintf(
 			"GRANT SELECT ON `%s`.* TO '%s'@'%%';",
-			escapeSQL(s.Database), user,
+			dbName, user,
 		)
-		if _, _, _, err := g.engine.Query(ctx, grantQuery); err != nil {
-			log.Printf("error updating privileges for user %s: %v", user, err)
+		if _, _, _, err := g.engine.Query(ctx, grantSelect); err != nil {
+			log.Printf("error granting SELECT for user %s: %v", u.Username, err)
+		}
+
+		if u.Write {
+			grantWrite := fmt.Sprintf(
+				"GRANT UPDATE, INSERT, DELETE ON `%s`.* TO '%s'@'%%';",
+				dbName, user,
+			)
+			if _, _, _, err := g.engine.Query(ctx, grantWrite); err != nil {
+				log.Printf("error granting write privileges for user %s: %v", u.Username, err)
+			}
+		} else {
+			revokeWrite := fmt.Sprintf(
+				"REVOKE UPDATE, INSERT, DELETE ON `%s`.* FROM '%s'@'%%';",
+				dbName, user,
+			)
+			if _, _, _, err := g.engine.Query(ctx, revokeWrite); err != nil {
+				log.Printf("error revoking write privileges for user %s: %v", u.Username, err)
+			}
 		}
 	}
 
-	userScopes.Replace(nextScopes)
+	userLookup.Replace(nextUsers)
 }
 
 func escapeSQL(val string) string {
