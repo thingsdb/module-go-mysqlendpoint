@@ -74,12 +74,13 @@ mysqlendpoint.reload();
 ## Schema collection
 Once configured, this module automatically creates a **`schema`** collection in ThingsDB to define your virtual MySQL database, tables, queries, and users.
 <img width="1306" height="621" alt="image" src="https://github.com/user-attachments/assets/d167567f-9778-4a94-bc9f-833da92d1a52" />
+
 ### Scope Resolution (Multi-Tenant & Shared Data)
 
 A ThingsDB `scope` can be defined on a **User**, on a **Table**, or both:
 
-* **Table scope takes precedence:** If a `scope` is set on a table, it overrides any user-level scope.
-* **User scope as default:** If a table's `scope` is left empty, queries automatically route to the `scope` configured for the authenticated MySQL user.
+- **Table scope takes precedence:** If a `scope` is set on a table, it overrides any user-level scope.
+- **User scope as default:** If a table's `scope` is left empty, queries automatically route to the `scope` configured for the authenticated MySQL user.
 
 > **Tip:** This precedence allows you to combine **per-user collections** (tables with no fixed scope) alongside **shared global collections** (tables pinned to a specific scope) within the same MySQL database.
 
@@ -97,8 +98,8 @@ The `Select` configuration supports three query definitions (`count` and `filter
 
 #### Injected Variables (`username` & `filter`)
 
-* **`username` (`str`):** Injected into `all`, `count`, and `filter` queries with the logged-in MySQL client's username. You can reference `username` directly inside your ThingsDB queries to scope rows or compute user-specific values, even when querying a shared collection.
-* **`filter` (`str`):** Injected into `filter` queries whenever the SQL optimizer pushes down a `WHERE` or `JOIN` lookup (such as `=`, `<`, `<=`, `>`, `>=`, `IN`, `BETWEEN`, or `IS NULL`). The value is a ThingsDB closure string accepting a single item argument (for example, `|item| item.id == v0`), paired with bound variables (`v0`, `v1`, ...) in the query scope. Use `closure(filter)` inside your ThingsDB `.filter(...)` call; if a query cannot be pushed down or `filter` is omitted, the endpoint falls back to `all`.
+- **`username` (`str`):** Injected into `all`, `count`, and `filter` queries with the logged-in MySQL client's username. You can reference `username` directly inside your ThingsDB queries to scope rows or compute user-specific values, even when querying a shared collection.
+- **`filter` (`str`):** Injected into `filter` queries whenever the SQL optimizer pushes down a `WHERE` or `JOIN` lookup (such as `=`, `<`, `<=`, `>`, `>=`, `IN`, `BETWEEN`, or `IS NULL`). The value is a ThingsDB closure string accepting a single item argument (for example, `|item| item.id == v0`), paired with bound variables (`v0`, `v1`, ...) in the query scope. Use `closure(filter)` inside your ThingsDB `.filter(...)` call; if a query cannot be pushed down or `filter` is omitted, the endpoint falls back to `all`.
 
 ##### Example
 
@@ -107,5 +108,31 @@ Select{
     all:    '.articles.map_wrap();',
     count:  '.articles.len()',
     filter: '.articles.filter(closure(filter)).map_wrap();',
+};
+```
+
+---
+
+### Write Access & Mutations (`UPDATE`, `INSERT` & `DELETE`)
+
+Tables are read-only by default. To enable write operations, configure permissions at both the user and column levels alongside a `Mutate` definition on the table:
+
+1. **User write permission (`User.write`):** Set `write: true` on a `User` in the schema to grant MySQL `UPDATE`, `INSERT`, and `DELETE` privileges (when `false`, the user is granted `SELECT` only).
+2. **Column writability (`Column.writable`):** Set `writable: true` on each `Column` that may be modified via `UPDATE` or populated via `INSERT`. Attempts to update read-only (`writable: false`) columns are rejected. On `INSERT`, client-supplied primary keys are allowed even when `writable: false` (so keys can remain immutable on `UPDATE`), while omitted non-writable columns are left out of `values` so ThingsDB can assign defaults.
+3. **Table mutation queries (`Table.mutate`):** Define `Mutate` on a table with optional `update`, `insert`, and `delete` ThingsDB queries. Tables with `update` or `delete` configured must define at least one `primary: true` column.
+
+| Field | Required | Injected Variables | Description |
+| :--- | :--- | :--- | :--- |
+| **`update`** | No | `username`, `filter`, `v0...`, `values` | Executed for each matched row on `UPDATE`. `filter` is a `\|item\| ...` closure matching the row's primary key(s) (`v0`, `v1`, ...), and `values` is a `thing` containing only the modified writable columns. |
+| **`insert`** | No | `username`, `values` | Executed for each inserted row on `INSERT`. `values` is a `thing` containing the writable (and supplied primary key) column values. |
+| **`delete`** | No | `username`, `filter`, `v0...` | Executed for each matched row on `DELETE`. `filter` is a `\|item\| ...` closure matching the row's primary key(s) (`v0`, `v1`, ...). |
+
+##### Example
+
+```javascript
+Mutate{
+    update: '.articles.filter(closure(filter)).each(|item| item.assign(values));',
+    insert: '.articles.push(Article(values));',
+    delete: '.articles.remove(closure(filter));',
 };
 ```
