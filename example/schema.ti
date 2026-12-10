@@ -42,9 +42,9 @@ articles = Table{
   comment: 'Articles from stuff',
   scope: '//stuff',
   select: Select{
-    all: 'get_articles();',
-    count: 'get_articles().len();',
-    filter: 'get_articles().filter(closure(filter));'
+    all: '.articles.map_wrap();',
+    count: '.articles.len();',
+    filter: '.articles.filter(closure(filter)).map_wrap();'
   }
 };
 suppliers = Table{
@@ -72,9 +72,9 @@ suppliers = Table{
   comment: 'Suppliers from stuff',
   scope: '//stuff',
   select: Select{
-    all: 'get_suppliers();',
-    count: 'get_suppliers().len();',
-    filter: 'get_suppliers().filter(closure(filter));'
+    all: '.suppliers.map_wrap();',
+    count: '.suppliers.len();',
+    filter: '.suppliers.filter(closure(filter)).map_wrap();'
   }
 };
 
