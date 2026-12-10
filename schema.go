@@ -230,11 +230,12 @@ func setupCollection(schemaScope string) error {
 
 func toSchemaV2(schemaScope string) error {
 	_, err := conn.QueryRaw(schemaScope, strings.ReplaceAll(`
-		commit("Rename Schema->MySQLSchema and allow bytes for encypted user passwords (requires 'encryption_key' to be configured).");
+		commit("Rename Schema to MySQLSchema and allow raw bytes for encrypted user passwords (requires 'encryption_key').");
 
-		// Rename Schema -> MySQLSchema
+		// Rename root type Schema -> MySQLSchema and update sanity_check accordingly
 		rename_type('Schema', 'MySQLSchema');
 		mod_procedure('sanity_check', |schema_version| {
+			'Validate the root type and schema version of the collection.';
 			assert(
 				type(root()) == 'MySQLSchema',
 				$Invalid collection root: expected type "MySQLSchema", but got "{type(root())}"$
@@ -246,44 +247,50 @@ func toSchemaV2(schemaScope string) error {
 			nil;
 		});
 
-		// Allow password as bytes.
+		// Change User.password to 'raw' so both plaintext (str) and encrypted (bytes)
+		// passwords are allowed. Configure the key on the module:
 		//
-		// set_module_conf('mysqlendpoint', {
-		//  	encryption_key: 'my-secret-key'
-		// });
+		//   set_module_conf('mysqlendpoint', {
+		//       encryption_key: 'my-secret-key'
+		//   });
 		mod_type('User', 'mod', 'password', 'raw');
-		mod_procedure('get_schema', |enc_key| .wrap(&{
-			schema_version: 'pint',
-			version: 'pint',
-			database: 'str',
-			users: [{
-				username: 'str',
-				password: |this| is_bytes(this.password) ? str(this.password.decrypt(enc_key)) : this.password,
-				scope: 'str?',
-			}],
-			tables: [{
-				name: 'str',
-				scope: 'str?',
-				columns: [{
-					name: 'str',
-					type: 'any',
-					primary: 'bool?',
-					nullable: 'bool?',
-					unsigned: 'bool?',
-					comment: 'str?',
+		mod_procedure('get_schema', |enc_key| {
+			'Return the wrapped schema definition, decrypting User passwords if stored as bytes.';
+			.wrap(&{
+				schema_version: 'pint',
+				version: 'pint',
+				database: 'str',
+				users: [{
+					username: 'str',
+					password: |this| is_bytes(this.password) ? str(this.password.decrypt(enc_key)) : this.password,
+					scope: 'str?',
 				}],
-				select: {
-					all: 'str',
-					filter: 'str?',
-					count: 'str?',
-				},
-				comment: 'str?',
-			}]
-		}));
+				tables: [{
+					name: 'str',
+					scope: 'str?',
+					columns: [{
+						name: 'str',
+						type: 'any',
+						primary: 'bool?',
+						nullable: 'bool?',
+						unsigned: 'bool?',
+						comment: 'str?',
+					}],
+					select: {
+						all: 'str',
+						filter: 'str?',
+						count: 'str?',
+					},
+					comment: 'str?',
+				}]
+			});
+		});
 
-		// Encrypt all passwords, as most of the time no passwords need to be
-		// encrypted, we use a future to enforce a 'change' only when needed.
+		// Encrypt any plaintext User passwords using the configured encryption key.
+		// Because most calls find nothing to encrypt, the write is deferred into a
+		// future so a ThingsDB change is only created when plaintext passwords exist.
 		new_procedure('encrypt_passwords', |enc_key| {
+			'Encrypt plaintext User passwords in place using the provided encryption key.';
 			users = .users.filter(|u| is_str(u.password));
 			if (users && enc_key) {
 				future(|enc_key| {
@@ -294,10 +301,13 @@ func toSchemaV2(schemaScope string) error {
 			};
 		});
 
-		// Update get_info
-		mod_procedure('get_info', |cfg, enc_key| Info{config: cfg, schema: get_schema(enc_key)}.wrap());
+		// Update get_info to forward enc_key when loading the schema
+		mod_procedure('get_info', |cfg, enc_key| {
+			'Return module configuration and wrapped schema. Triggered by module.info().';
+			Info{config: cfg, schema: get_schema(enc_key)}.wrap();
+		});
 
-		// Update Schema Version
+		// Bump schema_version to 2
 		mod_type('MySQLSchema', 'nro', 'schema_version', || {
 			.schema_version = 2;
 		});
