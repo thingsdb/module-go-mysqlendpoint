@@ -60,3 +60,6 @@ mod_type('Supplier', 'row', ['id', 'name', 'location']);
         location: 'Lviv',
     },
 ];
+
+new_procedure('get_articles', || .articles.map_wrap());
+new_procedure('get_suppliers', || .suppliers.map_wrap());
