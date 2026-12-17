@@ -1,6 +1,6 @@
 # Example MySQL connection
 
-> Requires ThingDB >= v1.11.0
+> Requires ThingDB >= v1.14.1
 
 ## Step 1
 

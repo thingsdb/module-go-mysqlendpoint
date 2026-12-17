@@ -1,6 +1,7 @@
 {
+    "schema": 4,
     "doc": "https://github.com/thingsdb/module-go-mysqlendpoint#readme",
-    "version": "0.2.2",
+    "version": "4.0.2",
     "main": {
         "linux/amd64": "bin/mysqlendpoint_linux_amd64.bin",
         "linux/arm64": "bin/mysqlendpoint_linux_arm64.bin",
@@ -11,11 +12,127 @@
         "deep": 0
     },
     "exposes": {
-        "_call": {
-            "doc": "Use with either 'info' or 'reload' as argument.",
-            "argmap": ["method"]
+        "info": {
+            "doc": "Returns the current schema and module status information.\n\nArguments:\n\tencryption_key: Optional encryption key used to decrypt stored user passwords.",
+            "argmap": ["encryption_key"],
+            "defaults": {
+                "method": "info"
+            }
         },
-        "info": "|this| this._call('info')",
-        "reload": "|this| this._call('reload')"
+        "reload": {
+            "doc": "Reload the schema collection across all nodes.\n\nArguments:\n\tNone",
+            "argmap": [],
+            "defaults": {
+                "method": "reload"
+            }
+        }
+    },
+    "conf_hint": {
+        "thingsdb_token": {
+            "doc": "Authentication token used to connect to ThingsDB.",
+            "type": "str",
+            "hidden": true
+        },
+        "thingsdb_port": {
+            "doc": "Client port used to connect to ThingsDB.",
+            "type": "int?",
+            "default": 9200
+        },
+        "thingsdb_timeout": {
+            "doc": "Timeout in seconds for ThingsDB queries.",
+            "type": "int?",
+            "default": 10
+        },
+        "schema_scope": {
+            "doc": "ThingsDB collection scope containing the MySQL schema.",
+            "type": "str?",
+            "default": "//schema"
+        },
+        "mysql_bind_address": {
+            "doc": "Network interface address the MySQL endpoint binds to.",
+            "type": "str?",
+            "default": "0.0.0.0"
+        },
+        "mysql_listen_port": {
+            "doc": "TCP port the MySQL endpoint listens on.",
+            "type": "int?",
+            "default": 3306
+        },
+        "encryption_key": {
+            "doc": "Secret key used to automatically encrypt plaintext User passwords in the schema on startup and reload (leave null to keep passwords unencrypted). Warning: if this key is later changed or unset, existing User passwords must be manually set again—either to be re-encrypted with the new key, or set to new plaintext passwords if encryption is disabled.",
+            "type": "str?",
+            "hidden": true
+        }
+    },
+    "ticode": {
+        "dataLenses": {
+            "version": 1,
+            "scopeHint": "@collection:schema",
+            "lenses": [
+                {
+                    "name": "Tables",
+                    "query": ".tables.map_wrap(&{\n    table_id: '#',\n    name: 'str',\n    comment: 'str?',\n    columns: |this| this.columns.len(),\n});",
+                    "idField": "table_id",
+                    "inspect": "table_id;",
+                    "actions": {
+                        "create": {
+                            "label": "New Table",
+                            "title": "Create MySQL Table",
+                            "description": "Add a new table configuration to .tables",
+                            "initialCode": ".tables.add(Table{\n  name: '<NAME>',   // name of the table\n  comment: nil,     // optional comment\n  scope: nil,       // optional scope; if nil, each user must have a scope configured\n  select: Select{\n    all: '.articles.map_wrap();',  // must return rows, each as a positional list matching the columns\n    count: '.articles.len();',  // optional total count (recommended)\n    filter: '.articles.filter(closure(filter)).map_wrap();',  // optional filter\n  },\n  mutate: Mutate{   // mutate itself is optional\n    update: '.articles.filter(closure(filter)).each(|item| item.assign(values));',  // optional\n    insert: '.articles.push(Article(values));',  // optional\n    delete: '.articles.remove(closure(filter));',  // optional\n  },\n});"
+                        },
+                        "delete": {
+                            "title": "Delete Table",
+                            "description": "Remove table '{name}' (id: {table_id}) from .tables",
+                            "initialCode": ".tables.remove(Table(table_id));"
+                        }
+                    },
+                    "children": [
+                        {
+                            "name": "Columns",
+                            "query": "Table(table_id).columns.map_wrap(&{\n    col_id: '#',\n    name: 'str',\n    comment: 'str?',\n    primary: 'bool',\n    nullable: 'bool',\n    writable: 'bool',\n});",
+                            "idField": "col_id",
+                            "inspect": "col_id;",
+                            "actions": {
+                                "create": {
+                                    "label": "New Column",
+                                    "title": "Add Column",
+                                    "description": "Append a column to the selected table",
+                                    "initialCode": "Table(table_id).columns.push(Column{\n  name: '<COLUMN_NAME>',  // name of the column\n  comment: nil,           // optional comment\n  type: ColumnType{TEXT}, // e.g. INT64, FLOAT64, BOOLEAN, BLOB, JSON, DATETIME, TIMESTAMP, etc.\n  foreign_key: nil,       // ForeignKey{table: '<TABLE_NAME>', column: '<COLUMN_NAME>'}\n  primary: false,         // at least one primary key is required for mutate update/delete\n  nullable: true,         // allow nil\n  writable: true,         // allow updating this column (ignored for primary keys)\n});"
+                                },
+                                "delete": {
+                                    "title": "Remove Column",
+                                    "description": "Remove column '{name}' from this table",
+                                    "initialCode": "Table(table_id).columns.remove(|c| c.id() == col_id);"
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Users",
+                    "query": ".users.map_wrap(&{\n    user_id: '#',\n    username: 'str',\n    write: 'bool',\n});",
+                    "idField": "user_id",
+                    "inspect": "user_id;",
+                    "actions": {
+                        "create": {
+                            "label": "New User",
+                            "title": "Create MySQL Endpoint User",
+                            "initialCode": ".users.add(User{\n  username: '<USERNAME>', // username\n  password: '<PASSWORD>', // automatically encrypted on reload if encryption_key is set\n  scope: nil,             // optional scope; if nil, the table scope must be set (table wins if both are set)\n  write: false,           // allow insert/update/delete or not\n});"
+                        },
+                        "delete": {
+                            "title": "Delete User",
+                            "description": "Remove user '{username}' from .users",
+                            "initialCode": ".users.remove(User(user_id));"
+                        }
+                    }
+                },
+                {
+                    "name": "Database",
+                    "query": "[.wrap(&{\n    id: '#',\n    version: 'int',\n    database: 'str',\n})]",
+                    "inspect": "id;"
+                }
+            ]
+        }
     }
 }

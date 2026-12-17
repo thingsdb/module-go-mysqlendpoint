@@ -15,6 +15,7 @@ type GatewayDatabase struct {
 
 var _ sql.Database = (*GatewayDatabase)(nil)
 var _ sql.ViewDatabase = (*GatewayDatabase)(nil)
+var _ sql.TriggerDatabase = (*GatewayDatabase)(nil)
 
 func NewGatewayDatabase(name string) *GatewayDatabase {
 	return &GatewayDatabase{
@@ -74,4 +75,19 @@ func (db *GatewayDatabase) CreateView(ctx *sql.Context, name string, selectState
 // DropView is a no-op / unsupported operation.
 func (db *GatewayDatabase) DropView(ctx *sql.Context, name string) error {
 	return fmt.Errorf("database '%s' is read-only: dropping views is not supported", db.name)
+}
+
+// GetTriggers implements sql.TriggerDatabase.
+func (db *GatewayDatabase) GetTriggers(ctx *sql.Context) ([]sql.TriggerDefinition, error) {
+	return nil, nil
+}
+
+// CreateTrigger implements sql.TriggerDatabase.
+func (db *GatewayDatabase) CreateTrigger(ctx *sql.Context, trigger sql.TriggerDefinition) error {
+	return sql.ErrTriggersNotSupported.New(db.Name())
+}
+
+// DropTrigger implements sql.TriggerDatabase.
+func (db *GatewayDatabase) DropTrigger(ctx *sql.Context, name string) error {
+	return sql.ErrTriggersNotSupported.New(db.Name())
 }
