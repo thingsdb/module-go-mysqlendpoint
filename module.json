@@ -1,7 +1,7 @@
 {
     "schema": 4,
     "doc": "https://github.com/thingsdb/module-go-mysqlendpoint#readme",
-    "version": "4.0.0",
+    "version": "4.0.1",
     "main": {
         "linux/amd64": "bin/mysqlendpoint_linux_amd64.bin",
         "linux/arm64": "bin/mysqlendpoint_linux_arm64.bin",

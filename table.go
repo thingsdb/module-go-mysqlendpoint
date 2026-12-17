@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dolthub/go-mysql-server/sql"
+	"github.com/dolthub/go-mysql-server/sql/types"
 	"github.com/thingsdb/go-thingsdb"
 )
 
@@ -44,6 +45,53 @@ var _ sql.IndexAddressableTable = (*LiveTable)(nil)
 var _ sql.IndexedTable = (*LiveTable)(nil)
 var _ sql.ForeignKeyTable = (*LiveTable)(nil)
 var _ sql.StatisticsTable = (*LiveTable)(nil)
+var _ sql.AutoIncrementTable = (*LiveTable)(nil)
+
+// GetNextAutoIncrementValue implements sql.AutoIncrementTable.
+// ThingsDB generates the real '#' ID on insert, so returning 0 when omitted
+// lets liveTableInserter skip the primary key and defer to ThingsDB.
+func (t *LiveTable) GetNextAutoIncrementValue(ctx *sql.Context, insertVal any) (uint64, error) {
+	if insertVal == nil {
+		return 0, nil
+	}
+	v, _, err := types.Uint64.Convert(ctx, insertVal)
+	if err != nil {
+		return 0, err
+	}
+	if u, ok := v.(uint64); ok {
+		return u, nil
+	}
+	return 0, nil
+}
+
+// PeekNextAutoIncrementValue returns the next expected auto-increment value.
+// ThingsDB assigns the actual '#' ID on insert, returning 0 satisfies GMS.
+func (t *LiveTable) PeekNextAutoIncrementValue(ctx *sql.Context) (uint64, error) {
+	return 0, nil
+}
+
+// AutoIncrementSetter returns a no-op setter since ThingsDB manages '#' IDs internally.
+func (t *LiveTable) AutoIncrementSetter(ctx *sql.Context) sql.AutoIncrementSetter {
+	return &liveAutoIncrementSetter{table: t}
+}
+
+func (s *liveAutoIncrementSetter) SetAutoIncrementValue(ctx *sql.Context, val uint64) error {
+	return nil
+}
+
+func (s *liveAutoIncrementSetter) StatementBegin(ctx *sql.Context) {}
+
+func (s *liveAutoIncrementSetter) DiscardChanges(ctx *sql.Context, errorEncountered error) error {
+	return nil
+}
+
+func (s *liveAutoIncrementSetter) StatementComplete(ctx *sql.Context) error {
+	return nil
+}
+
+func (s *liveAutoIncrementSetter) Close(ctx *sql.Context) error {
+	return nil
+}
 
 func (t *LiveTable) Name() string {
 	return t.name
@@ -349,14 +397,23 @@ func NewLiveTable(dbName string, tblDef Table, conn *thingsdb.Conn) (*LiveTable,
 			return nil, fmt.Errorf("table '%s' column '%s': %w", tblDef.Name, col.Name, err)
 		}
 
+		var colDefault *sql.ColumnDefaultValue
+		if col.DefaultExpr != "" {
+			colDefault, err = parseColumnDefault(col.DefaultExpr, sqlType, col.Nullable)
+			if err != nil {
+				return nil, fmt.Errorf("table '%s' column '%s': %w", tblDef.Name, col.Name, err)
+			}
+		}
+
 		sqlCols = append(sqlCols, &sql.Column{
 			Name:          col.Name,
 			Type:          sqlType,
 			Source:        tblDef.Name,
+			Default:       colDefault,
 			PrimaryKey:    col.Primary,
 			Nullable:      col.Nullable,
 			Comment:       col.Comment,
-			AutoIncrement: false,
+			AutoIncrement: col.AutoIncrement,
 		})
 
 		if col.ForeignKey != nil && col.ForeignKey.Table != "" && col.ForeignKey.Column != "" {

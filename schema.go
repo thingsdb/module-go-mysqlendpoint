@@ -10,7 +10,7 @@ import (
 	"github.com/vmihailenco/msgpack/v5"
 )
 
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 const InfoProcedure = "get_info"
 const SchemaProcedure = "get_schema"
@@ -38,13 +38,15 @@ type User struct {
 }
 
 type Column struct {
-	Name       string      `msgpack:"name"`
-	Type       string      `msgpack:"type"`
-	Primary    bool        `msgpack:"primary"`
-	Nullable   bool        `msgpack:"nullable"`
-	Writable   bool        `msgpack:"writable"`
-	Comment    string      `msgpack:"comment"`
-	ForeignKey *ForeignKey `msgpack:"foreign_key"`
+	Name          string      `msgpack:"name"`
+	Type          string      `msgpack:"type"`
+	Primary       bool        `msgpack:"primary"`
+	Nullable      bool        `msgpack:"nullable"`
+	Writable      bool        `msgpack:"writable"`
+	AutoIncrement bool        `msgpack:"auto_increment"`
+	DefaultExpr   string      `msgpack:"default_expr"`
+	Comment       string      `msgpack:"comment"`
+	ForeignKey    *ForeignKey `msgpack:"foreign_key"`
 }
 
 type Select struct {
@@ -400,6 +402,71 @@ func toSchemaV3(schemaScope string) error {
 	return err
 }
 
+func toSchemaV4(schemaScope string) error {
+	_, err := conn.QueryRaw(schemaScope, strings.ReplaceAll(`
+		commit("Add default_expr value and auto-increment to Column type.");
+
+		// Add default_expr and auto-increment
+		mod_type('Column', 'add', 'default_expr', 'str?');
+		mod_type('Column', 'add', 'auto_increment', 'bool');
+
+		// Update get_schema to expose the new fields
+		mod_procedure('get_schema', |enc_key| {
+			'Return the wrapped schema definition, decrypting User passwords if stored as bytes.';
+			.wrap(&{
+				schema_version: 'pint',
+				version: 'pint',
+				database: 'str',
+				users: [{
+					username: 'str',
+					password: |this| is_bytes(this.password)
+						? str(this.password.decrypt(enc_key))
+						: this.password,
+					scope: 'str?',
+					write: 'bool',
+				}],
+				tables: [{
+					name: 'str',
+					scope: 'str?',
+					columns: [{
+						name: 'str',
+						type: 'enum',
+						primary: 'bool',
+						nullable: 'bool',
+						writable: 'bool',
+						auto_increment: 'bool',
+						default_expr: 'str?',
+						foreign_key: {
+							table: 'str',
+							column: 'str',
+						},
+						comment: 'str?',
+					}],
+					select: {
+						all: 'str',
+						filter: 'str?',
+						count: 'str?',
+					},
+					mutate: {
+						update: 'str?',
+						insert: 'str?',
+						delete: 'str?',
+					},
+					comment: 'str?',
+				}],
+			});
+		});
+
+		// Bump schema_version from 3 to 4
+		mod_type('MySQLSchema', 'nro', 'schema_version', || {
+			.schema_version = 4;
+		});
+
+		'DONE';
+	`, "$", "`"), nil)
+	return err
+}
+
 func ensureCollection(schemaScope string) error {
 	if conn == nil {
 		return fmt.Errorf("no thingsdb connection")
@@ -462,6 +529,12 @@ func ensureCollection(schemaScope string) error {
 
 	if currentSchemaVersion == 2 {
 		if err := toSchemaV3(schemaScope); err != nil {
+			return err
+		}
+	}
+
+	if currentSchemaVersion == 3 {
+		if err := toSchemaV4(schemaScope); err != nil {
 			return err
 		}
 	}
