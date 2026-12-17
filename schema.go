@@ -531,6 +531,7 @@ func ensureCollection(schemaScope string) error {
 		if err := toSchemaV3(schemaScope); err != nil {
 			return err
 		}
+		currentSchemaVersion = 3
 	}
 
 	if currentSchemaVersion == 3 {
